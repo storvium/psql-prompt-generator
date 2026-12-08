@@ -14,19 +14,6 @@ Paste into `~/.psqlrc`, then restart `psql` or run `\i ~/.psqlrc`:
 \set PROMPT3 'copy> '
 ```
 
-## Development
-
-Node.js 20.19+:
-
-```bash
-npm install
-npm run dev
-npm test
-npm run build
-```
-
-Build output: `dist/`.
-
 ## License
 
 [MIT](LICENSE)
