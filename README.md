@@ -70,7 +70,9 @@ The domain layer has no Vue or DOM imports and is covered by Vitest.
 
 ## Deployment
 
-`dist/` is a static build and can be hosted anywhere. The Vite base is relative, so it works on a subpath or a custom domain.
+Pushes to `main` are deployed to GitHub Pages by `.github/workflows/pages.yml`. In the repository settings choose **Pages → Source: GitHub Actions**.
+
+The Vite base is relative, so the build also works with a custom domain.
 
 ## License
 
