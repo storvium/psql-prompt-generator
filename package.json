@@ -46,7 +46,7 @@
     "type": "git",
     "url": "https://github.com/storvium/psql-prompt-generator.git"
   },
-  "homepage": "https://github.com/storvium/psql-prompt-generator#readme",
+  "homepage": "https://psql-prompt-generator.com/",
   "bugs": {
     "url": "https://github.com/storvium/psql-prompt-generator/issues"
   }
