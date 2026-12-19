@@ -82,10 +82,31 @@ watch(
   { immediate: true },
 )
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
+}
+
 function onGlobalKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
-  if (importOpen.value) importOpen.value = false
-  if (helpOpen.value) helpOpen.value = false
+  if (event.key === 'Escape') {
+    if (importOpen.value) importOpen.value = false
+    if (helpOpen.value) helpOpen.value = false
+    return
+  }
+  if (event.defaultPrevented || event.isComposing) return
+  if (isEditableTarget(event.target)) return
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+  const key = event.key.toLowerCase()
+  if (key === 'z') {
+    event.preventDefault()
+    if (event.shiftKey) store.redo()
+    else store.undo()
+    return
+  }
+  if (key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault()
+    store.redo()
+  }
 }
 
 onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
@@ -96,6 +117,50 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-actions">
+          <button
+            type="button"
+            class="icon-button"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            :disabled="!store.canUndo"
+            @click="store.undo()"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M9 7 5 11l4 4M5 11h9a5 5 0 0 1 5 5v1"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="icon-button"
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+            :disabled="!store.canRedo"
+            @click="store.redo()"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="m15 7 4 4-4 4M19 11h-9a5 5 0 0 0-5 5v1"
+              />
+            </svg>
+          </button>
           <button
             type="button"
             class="icon-button"
@@ -320,9 +385,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
   height: 1.55rem;
 }
 
-.icon-button:hover {
+.icon-button:hover:not(:disabled) {
   background: var(--header-accent-soft);
   color: var(--header-accent-strong);
+}
+
+.icon-button:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .brand {

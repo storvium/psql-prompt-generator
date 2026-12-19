@@ -16,6 +16,9 @@ import {
 } from '@/domain/model'
 import type { Style } from '@/domain/colors'
 
+export const HISTORY_LIMIT = 50
+export const HISTORY_COALESCE_MS = 600
+
 function detectSystemTheme(): Theme {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'dark'
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
@@ -25,16 +28,48 @@ function asConfig(state: { prompts: PromptSet; context: SessionContext; theme: T
   return { prompts: state.prompts, context: state.context, theme: state.theme }
 }
 
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value, index) => deepEqual(value, b[index]))
+  }
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  return aKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  )
+}
+
+function elementPatchChanges(element: PromptElement, patch: Partial<PromptElement>): boolean {
+  const keys = Object.keys(patch) as (keyof PromptElement)[]
+  return keys.some((key) => !deepEqual(element[key], patch[key]))
+}
+
 export const useConfigStore = defineStore('config', {
   state: () => ({
     ...createDefaultConfig(detectSystemTheme()),
     currentPrompt: 'prompt1' as PromptKey,
     selectedId: null as string | null,
+    historyPast: [] as PromptSet[],
+    historyFuture: [] as PromptSet[],
+    historyCoalesceKey: null as string | null,
+    historyCoalesceAt: 0,
   }),
 
   getters: {
     config(state): Config {
       return asConfig(state)
+    },
+    canUndo(state): boolean {
+      return state.historyPast.length > 0
+    },
+    canRedo(state): boolean {
+      return state.historyFuture.length > 0
     },
     currentElements(state): PromptElement[] {
       return state.prompts[state.currentPrompt]
@@ -63,35 +98,104 @@ export const useConfigStore = defineStore('config', {
   },
 
   actions: {
+    _recordHistory(coalesceKey: string | null = null) {
+      const now = Date.now()
+      if (
+        coalesceKey &&
+        this.historyCoalesceKey === coalesceKey &&
+        now - this.historyCoalesceAt <= HISTORY_COALESCE_MS
+      ) {
+        this.historyCoalesceAt = now
+        this.historyFuture = []
+        return
+      }
+      this.historyPast.push(clonePrompts(this.prompts))
+      if (this.historyPast.length > HISTORY_LIMIT) {
+        this.historyPast.splice(0, this.historyPast.length - HISTORY_LIMIT)
+      }
+      this.historyFuture = []
+      this.historyCoalesceKey = coalesceKey
+      this.historyCoalesceAt = coalesceKey ? now : 0
+    },
+    _resetHistoryCoalescing() {
+      this.historyCoalesceKey = null
+      this.historyCoalesceAt = 0
+    },
+    _dropInvalidSelection() {
+      if (!this.selectedId) return
+      const exists = PROMPT_KEYS.some((key) =>
+        this.prompts[key].some((element) => element.id === this.selectedId),
+      )
+      if (!exists) this.selectedId = null
+    },
+    undo() {
+      const previous = this.historyPast.pop()
+      if (!previous) return
+      this.historyFuture.push(clonePrompts(this.prompts))
+      this.prompts = clonePrompts(previous)
+      this._resetHistoryCoalescing()
+      this._dropInvalidSelection()
+    },
+    redo() {
+      const next = this.historyFuture.pop()
+      if (!next) return
+      this.historyPast.push(clonePrompts(this.prompts))
+      if (this.historyPast.length > HISTORY_LIMIT) {
+        this.historyPast.splice(0, this.historyPast.length - HISTORY_LIMIT)
+      }
+      this.prompts = clonePrompts(next)
+      this._resetHistoryCoalescing()
+      this._dropInvalidSelection()
+    },
     setPrompt(key: PromptKey) {
       if (!isPromptKey(key)) return
       this.currentPrompt = key
       this.selectedId = null
+      this._resetHistoryCoalescing()
     },
     selectElement(id: string | null) {
       this.selectedId = id
     },
     setElements(key: PromptKey, elements: PromptElement[]) {
+      if (!isPromptKey(key)) return
+      if (deepEqual(this.prompts[key], elements)) return
+      this._recordHistory()
       this.prompts[key] = elements
     },
     addElement(template: PromptElement) {
+      this._recordHistory()
       const element = cloneElement(template)
       this.prompts[this.currentPrompt].push(element)
       this.selectedId = element.id
     },
-    updateElement(id: string, patch: Partial<PromptElement>) {
+    duplicateElement(id: string) {
+      const elements = this.prompts[this.currentPrompt]
+      const index = elements.findIndex((item) => item.id === id)
+      if (index === -1) return
+      this._recordHistory()
+      const copy = cloneElement(elements[index])
+      elements.splice(index + 1, 0, copy)
+      this.selectedId = copy.id
+    },
+    updateElement(id: string, patch: Partial<PromptElement>, options: { coalesce?: boolean } = {}) {
       const element = this.prompts[this.currentPrompt].find((item) => item.id === id)
       if (!element) return
+      if (!elementPatchChanges(element, patch)) return
+      const fieldKey = (Object.keys(patch) as (keyof PromptElement)[]).sort().join(',')
+      const coalesce = options.coalesce !== false
+      this._recordHistory(coalesce ? `${id}:${fieldKey}` : null)
       Object.assign(element, patch)
+      if (patch.style) element.style = { ...patch.style }
       if ('style' in patch) delete element.styleGroup
     },
     setElementStyle(id: string, style?: Style) {
       this.updateElement(id, { style })
     },
     removeElement(id: string) {
-      this.prompts[this.currentPrompt] = this.prompts[this.currentPrompt].filter(
-        (element) => element.id !== id,
-      )
+      const elements = this.prompts[this.currentPrompt]
+      if (!elements.some((element) => element.id === id)) return
+      this._recordHistory()
+      this.prompts[this.currentPrompt] = elements.filter((element) => element.id !== id)
       if (this.selectedId === id) this.selectedId = null
     },
     moveElement(id: string, delta: number) {
@@ -100,6 +204,7 @@ export const useConfigStore = defineStore('config', {
       if (index === -1) return
       const target = index + delta
       if (target < 0 || target >= elements.length) return
+      this._recordHistory()
       const [element] = elements.splice(index, 1)
       elements.splice(target, 0, element)
     },
@@ -110,18 +215,34 @@ export const useConfigStore = defineStore('config', {
       this.theme = this.theme === 'dark' ? 'light' : 'dark'
     },
     applyConfig(config: Config) {
-      this.prompts = clonePrompts(config.prompts)
+      const nextPrompts = clonePrompts(config.prompts)
+      if (!deepEqual(nextPrompts, this.prompts)) {
+        this._recordHistory()
+        this.prompts = nextPrompts
+      }
       this.context = { ...this.context, ...config.context }
       this.theme = config.theme
       this.selectedId = null
     },
     importPrompts(prompts: Partial<PromptSet>) {
+      const nextPrompts = clonePrompts(this.prompts)
       for (const key of PROMPT_KEYS) {
-        if (prompts[key]) this.prompts[key] = prompts[key] as PromptElement[]
+        if (prompts[key]) {
+          nextPrompts[key] = prompts[key].map((element) => cloneElement(element, false))
+        }
+      }
+      if (!deepEqual(nextPrompts, this.prompts)) {
+        this._recordHistory()
+        this.prompts = nextPrompts
       }
       this.selectedId = null
     },
     clearCurrentPrompt() {
+      if (this.prompts[this.currentPrompt].length === 0) {
+        this.selectedId = null
+        return
+      }
+      this._recordHistory()
       this.prompts[this.currentPrompt] = []
       this.selectedId = null
     },
