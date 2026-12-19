@@ -11,6 +11,7 @@ import ContextPanel from './components/ContextPanel.vue'
 import { useConfigStore } from './store/config'
 import { decodeConfig, encodeShareUrl } from './domain/codec'
 import { copyText } from './lib/clipboard'
+import { handleHistoryShortcut } from './lib/historyShortcuts'
 
 const store = useConfigStore()
 const importOpen = ref(false)
@@ -59,7 +60,7 @@ onMounted(() => {
   if (window.location.hash.length > 1) {
     const result = decodeConfig(window.location.hash)
     if (result.ok) {
-      store.applyConfig(result.config)
+      store.applyConfig(result.config, { history: 'reset' })
       notify('Loaded shared configuration.', 'success')
     } else {
       notify(result.error, 'error')
@@ -82,31 +83,22 @@ watch(
   { immediate: true },
 )
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
-}
-
 function onGlobalKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (importOpen.value) importOpen.value = false
     if (helpOpen.value) helpOpen.value = false
     return
   }
-  if (event.defaultPrevented || event.isComposing) return
-  if (isEditableTarget(event.target)) return
-  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-  const key = event.key.toLowerCase()
-  if (key === 'z') {
-    event.preventDefault()
-    if (event.shiftKey) store.redo()
-    else store.undo()
-    return
-  }
-  if (key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey) {
-    event.preventDefault()
-    store.redo()
-  }
+  handleHistoryShortcut(
+    event,
+    {
+      canUndo: store.canUndo,
+      canRedo: store.canRedo,
+      undo: () => store.undo(),
+      redo: () => store.redo(),
+    },
+    { modalOpen: importOpen.value || helpOpen.value },
+  )
 }
 
 onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))

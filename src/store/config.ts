@@ -121,6 +121,9 @@ export const useConfigStore = defineStore('config', {
       this.historyCoalesceKey = null
       this.historyCoalesceAt = 0
     },
+    breakHistoryCoalescing() {
+      this._resetHistoryCoalescing()
+    },
     _dropInvalidSelection() {
       if (!this.selectedId) return
       const exists = PROMPT_KEYS.some((key) =>
@@ -154,6 +157,7 @@ export const useConfigStore = defineStore('config', {
       this._resetHistoryCoalescing()
     },
     selectElement(id: string | null) {
+      if (this.selectedId !== id) this._resetHistoryCoalescing()
       this.selectedId = id
     },
     setElements(key: PromptKey, elements: PromptElement[]) {
@@ -183,7 +187,7 @@ export const useConfigStore = defineStore('config', {
       if (!elementPatchChanges(element, patch)) return
       const fieldKey = (Object.keys(patch) as (keyof PromptElement)[]).sort().join(',')
       const coalesce = options.coalesce !== false
-      this._recordHistory(coalesce ? `${id}:${fieldKey}` : null)
+      this._recordHistory(coalesce ? `${this.currentPrompt}:${id}:${fieldKey}` : null)
       Object.assign(element, patch)
       if (patch.style) element.style = { ...patch.style }
       if ('style' in patch) delete element.styleGroup
@@ -214,9 +218,14 @@ export const useConfigStore = defineStore('config', {
     toggleTheme() {
       this.theme = this.theme === 'dark' ? 'light' : 'dark'
     },
-    applyConfig(config: Config) {
+    applyConfig(config: Config, options: { history?: 'step' | 'reset' } = {}) {
       const nextPrompts = clonePrompts(config.prompts)
-      if (!deepEqual(nextPrompts, this.prompts)) {
+      if (options.history === 'reset') {
+        this.prompts = nextPrompts
+        this.historyPast = []
+        this.historyFuture = []
+        this._resetHistoryCoalescing()
+      } else if (!deepEqual(nextPrompts, this.prompts)) {
         this._recordHistory()
         this.prompts = nextPrompts
       }

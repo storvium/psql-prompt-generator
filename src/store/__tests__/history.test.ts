@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { createPersistedState } from 'pinia-plugin-persistedstate'
+import { createApp, nextTick } from 'vue'
 import { HISTORY_COALESCE_MS, HISTORY_LIMIT, useConfigStore } from '../config'
-import { createDefaultConfig, createElement } from '@/domain/model'
+import { clonePrompts, createDefaultConfig, createElement } from '@/domain/model'
 
 function freshStore() {
   setActivePinia(createPinia())
   return useConfigStore()
+}
+
+function installPinia(pinia: ReturnType<typeof createPinia>) {
+  createApp({ render: () => null }).use(pinia)
 }
 
 describe('prompt edit history', () => {
@@ -336,6 +342,21 @@ describe('prompt edit history', () => {
     expect(store.prompts.prompt3.map((element) => element.value)).toEqual(['imported 3'])
   })
 
+  it('keeps earlier history after importPrompts', () => {
+    const store = useConfigStore()
+    const initialLength = store.prompts.prompt1.length
+    store.addElement(createElement('text', 'before import'))
+    store.importPrompts({ prompt1: [createElement('text', 'imported')] })
+
+    store.undo()
+    expect(store.prompts.prompt1).toHaveLength(initialLength + 1)
+    expect(store.prompts.prompt1.at(-1)?.value).toBe('before import')
+
+    store.undo()
+    expect(store.prompts.prompt1).toHaveLength(initialLength)
+    expect(store.canUndo).toBe(false)
+  })
+
   it('undoes and redoes applyConfig as one step without restoring context', () => {
     const store = useConfigStore()
     const originalPrompts = {
@@ -367,5 +388,180 @@ describe('prompt edit history', () => {
     expect(store.prompts.prompt1.map((element) => element.value)).toEqual(['shared 1'])
     expect(store.prompts.prompt2.map((element) => element.value)).toEqual(['shared 2'])
     expect(store.prompts.prompt3.map((element) => element.value)).toEqual(['shared 3'])
+  })
+
+  it('resets history when applying a startup config', () => {
+    const store = useConfigStore()
+    store.addElement(createElement('text', 'temp'))
+    expect(store.canUndo).toBe(true)
+
+    const config = createDefaultConfig('light')
+    config.prompts.prompt1 = [createElement('text', 'shared')]
+    store.applyConfig(config, { history: 'reset' })
+
+    expect(store.prompts.prompt1.map((element) => element.value)).toEqual(['shared'])
+    expect(store.canUndo).toBe(false)
+    expect(store.canRedo).toBe(false)
+
+    store.undo()
+    expect(store.prompts.prompt1.map((element) => element.value)).toEqual(['shared'])
+
+    store.addElement(createElement('text', 'after'))
+    store.undo()
+    expect(store.prompts.prompt1.map((element) => element.value)).toEqual(['shared'])
+    expect(store.canUndo).toBe(false)
+  })
+
+  it('does not record steps for unchanged import, applyConfig or setElements', () => {
+    const store = useConfigStore()
+    const prompt1 = store.prompts.prompt1.map((element) => ({ ...element }))
+
+    store.importPrompts({ prompt1 })
+    expect(store.canUndo).toBe(false)
+
+    store.setElements('prompt1', [...store.prompts.prompt1])
+    expect(store.canUndo).toBe(false)
+
+    store.applyConfig({
+      prompts: clonePrompts(store.prompts),
+      context: { ...store.context },
+      theme: store.theme,
+    })
+    expect(store.canUndo).toBe(false)
+  })
+
+  it('does not create extra steps on undo and redo', () => {
+    const store = useConfigStore()
+    store.addElement(createElement('text', 'one'))
+    store.undo()
+    expect(store.canUndo).toBe(false)
+    expect(store.canRedo).toBe(true)
+
+    store.redo()
+    expect(store.canUndo).toBe(true)
+    expect(store.canRedo).toBe(false)
+
+    store.undo()
+    expect(store.canUndo).toBe(false)
+    expect(store.canRedo).toBe(true)
+  })
+
+  it('does not create history steps when persisted state is rehydrated', async () => {
+    const data = new Map<string, string>()
+    const storage: Storage = {
+      get length() {
+        return data.size
+      },
+      clear: () => data.clear(),
+      getItem: (key) => data.get(key) ?? null,
+      key: (index) => Array.from(data.keys())[index] ?? null,
+      removeItem: (key) => {
+        data.delete(key)
+      },
+      setItem: (key, value) => {
+        data.set(key, value)
+      },
+    }
+
+    const pinia1 = createPinia()
+    pinia1.use(createPersistedState({ storage }))
+    installPinia(pinia1)
+    setActivePinia(pinia1)
+    const first = useConfigStore()
+    first.addElement(createElement('text', 'persisted'))
+    await nextTick()
+
+    const stored = JSON.parse(data.get('psql-prompt-generator') ?? '{}') as Record<string, unknown>
+    expect((stored.prompts as { prompt1: Array<{ value: string }> }).prompt1.at(-1)?.value).toBe(
+      'persisted',
+    )
+    expect(stored).not.toHaveProperty('historyPast')
+    expect(stored).not.toHaveProperty('historyFuture')
+
+    const pinia2 = createPinia()
+    pinia2.use(createPersistedState({ storage }))
+    installPinia(pinia2)
+    setActivePinia(pinia2)
+    const second = useConfigStore()
+    expect(second.prompts.prompt1.at(-1)?.value).toBe('persisted')
+    expect(second.canUndo).toBe(false)
+    expect(second.canRedo).toBe(false)
+
+    second.undo()
+    expect(second.prompts.prompt1.at(-1)?.value).toBe('persisted')
+  })
+
+  it('resets coalescing on blur', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const store = freshStore()
+    const target = store.prompts.prompt1[0]
+
+    store.updateElement(target.id, { value: 'a' })
+    store.breakHistoryCoalescing()
+    store.updateElement(target.id, { value: 'ab' })
+
+    store.undo()
+    expect(store.prompts.prompt1[0].value).toBe('a')
+    store.undo()
+    expect(store.prompts.prompt1[0].value).toBe('')
+  })
+
+  it('resets coalescing when selecting another element', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const store = freshStore()
+    const [first, second] = store.prompts.prompt1
+
+    store.selectElement(first.id)
+    store.updateElement(first.id, { value: 'a' })
+    store.selectElement(second.id)
+    store.selectElement(first.id)
+    store.updateElement(first.id, { value: 'ab' })
+
+    store.undo()
+    expect(store.prompts.prompt1[0].value).toBe('a')
+    store.undo()
+    expect(store.prompts.prompt1[0].value).toBe('')
+  })
+
+  it('drops a missing selectedId after undo and keeps a valid one', () => {
+    const store = useConfigStore()
+    store.addElement(createElement('text', 'new'))
+    expect(store.selectedId).toBe(store.prompts.prompt1.at(-1)?.id)
+
+    store.undo()
+    expect(store.selectedId).toBeNull()
+
+    const target = store.prompts.prompt1[0]
+    store.selectElement(target.id)
+    store.updateElement(target.id, { value: 'edited' })
+    store.undo()
+    expect(store.selectedId).toBe(target.id)
+  })
+
+  it('preserves ids, styleGroup and raw across undo and redo', () => {
+    const store = useConfigStore()
+    const grouped = createElement('escape', '', {
+      escape: 'user',
+      style: { fg: 'red' },
+      styleGroup: 'group-1',
+      raw: true,
+    })
+
+    store.setElements('prompt1', [grouped])
+    store.setElements('prompt1', [])
+    store.undo()
+    expect(store.prompts.prompt1).toHaveLength(1)
+    expect(store.prompts.prompt1[0]).toMatchObject({
+      id: grouped.id,
+      styleGroup: 'group-1',
+      raw: true,
+      style: { fg: 'red' },
+    })
+
+    store.redo()
+    store.undo()
+    expect(store.prompts.prompt1[0].id).toBe(grouped.id)
   })
 })

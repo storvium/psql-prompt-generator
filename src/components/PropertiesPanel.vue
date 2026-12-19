@@ -95,7 +95,13 @@ function onRemove() {
 
       <div v-if="element.kind === 'text'" class="group">
         <h3>Text</h3>
-        <textarea v-model="textModel" rows="2" spellcheck="false" placeholder="Literal text" />
+        <textarea
+          v-model="textModel"
+          rows="2"
+          spellcheck="false"
+          placeholder="Literal text"
+          @blur="store.breakHistoryCoalescing()"
+        />
       </div>
 
       <div v-else-if="element.kind === 'newline'" class="group">
@@ -130,6 +136,7 @@ function onRemove() {
                 : '033'
           "
           spellcheck="false"
+          @blur="store.breakHistoryCoalescing()"
         />
       </div>
 
