@@ -45,9 +45,27 @@ function deepEqual(a: unknown, b: unknown): boolean {
   )
 }
 
-function elementPatchChanges(element: PromptElement, patch: Partial<PromptElement>): boolean {
-  const keys = Object.keys(patch) as (keyof PromptElement)[]
-  return keys.some((key) => !deepEqual(element[key], patch[key]))
+function elementPatchFields(element: PromptElement, patch: Partial<PromptElement>): string[] {
+  const fields: string[] = []
+  for (const key of Object.keys(patch) as (keyof PromptElement)[]) {
+    if (key === 'style') {
+      const previousStyle = element.style
+      const nextStyle = patch.style
+      const styleKeys = new Set([
+        ...Object.keys(previousStyle ?? {}),
+        ...Object.keys(nextStyle ?? {}),
+      ])
+      for (const styleKey of styleKeys) {
+        const typedKey = styleKey as keyof Style
+        if (!deepEqual(previousStyle?.[typedKey], nextStyle?.[typedKey])) {
+          fields.push(`style:${styleKey}`)
+        }
+      }
+    } else if (!deepEqual(element[key], patch[key])) {
+      fields.push(key)
+    }
+  }
+  return fields.sort()
 }
 
 export const useConfigStore = defineStore('config', {
@@ -59,6 +77,7 @@ export const useConfigStore = defineStore('config', {
     historyFuture: [] as PromptSet[],
     historyCoalesceKey: null as string | null,
     historyCoalesceAt: 0,
+    historyTransactionBase: null as PromptSet | null,
   }),
 
   getters: {
@@ -124,6 +143,20 @@ export const useConfigStore = defineStore('config', {
     breakHistoryCoalescing() {
       this._resetHistoryCoalescing()
     },
+    beginHistoryTransaction() {
+      this.historyTransactionBase = clonePrompts(this.prompts)
+    },
+    commitHistoryTransaction() {
+      const base = this.historyTransactionBase
+      this.historyTransactionBase = null
+      if (!base || deepEqual(base, this.prompts)) return
+      this.historyPast.push(base)
+      if (this.historyPast.length > HISTORY_LIMIT) {
+        this.historyPast.splice(0, this.historyPast.length - HISTORY_LIMIT)
+      }
+      this.historyFuture = []
+      this._resetHistoryCoalescing()
+    },
     _dropInvalidSelection() {
       if (!this.selectedId) return
       const exists = PROMPT_KEYS.some((key) =>
@@ -134,6 +167,7 @@ export const useConfigStore = defineStore('config', {
     undo() {
       const previous = this.historyPast.pop()
       if (!previous) return
+      this.historyTransactionBase = null
       this.historyFuture.push(clonePrompts(this.prompts))
       this.prompts = clonePrompts(previous)
       this._resetHistoryCoalescing()
@@ -142,6 +176,7 @@ export const useConfigStore = defineStore('config', {
     redo() {
       const next = this.historyFuture.pop()
       if (!next) return
+      this.historyTransactionBase = null
       this.historyPast.push(clonePrompts(this.prompts))
       if (this.historyPast.length > HISTORY_LIMIT) {
         this.historyPast.splice(0, this.historyPast.length - HISTORY_LIMIT)
@@ -163,7 +198,7 @@ export const useConfigStore = defineStore('config', {
     setElements(key: PromptKey, elements: PromptElement[]) {
       if (!isPromptKey(key)) return
       if (deepEqual(this.prompts[key], elements)) return
-      this._recordHistory()
+      if (!this.historyTransactionBase) this._recordHistory()
       this.prompts[key] = elements
     },
     addElement(template: PromptElement) {
@@ -184,8 +219,9 @@ export const useConfigStore = defineStore('config', {
     updateElement(id: string, patch: Partial<PromptElement>, options: { coalesce?: boolean } = {}) {
       const element = this.prompts[this.currentPrompt].find((item) => item.id === id)
       if (!element) return
-      if (!elementPatchChanges(element, patch)) return
-      const fieldKey = (Object.keys(patch) as (keyof PromptElement)[]).sort().join(',')
+      const changedFields = elementPatchFields(element, patch)
+      if (changedFields.length === 0) return
+      const fieldKey = changedFields.join(',')
       const coalesce = options.coalesce !== false
       this._recordHistory(coalesce ? `${this.currentPrompt}:${id}:${fieldKey}` : null)
       Object.assign(element, patch)
@@ -224,6 +260,7 @@ export const useConfigStore = defineStore('config', {
         this.prompts = nextPrompts
         this.historyPast = []
         this.historyFuture = []
+        this.historyTransactionBase = null
         this._resetHistoryCoalescing()
       } else if (!deepEqual(nextPrompts, this.prompts)) {
         this._recordHistory()

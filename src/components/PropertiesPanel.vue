@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import ColorPicker from './ColorPicker.vue'
 import { useConfigStore } from '@/store/config'
+import { createCompositionGate, type CompositionGate } from '@/lib/compositionGate'
 import { escapeMeta } from '@/domain/escapes'
 import type { ColorId, Style } from '@/domain/colors'
 import type { PromptElement } from '@/domain/model'
@@ -20,22 +21,30 @@ const title = computed(() => {
   return meta.value?.label ?? 'Escape'
 })
 
-const valueModel = computed({
-  get: () => element.value?.value ?? '',
-  set: (value: string) => {
-    if (!element.value) return
-    const sanitized =
-      element.value.escape === 'octal' ? value.replace(/[^0-7]/g, '').slice(0, 3) : value
-    store.updateElement(element.value.id, { value: sanitized })
-  },
-})
+const inputValue = computed(() => element.value?.value ?? '')
 
-const textModel = computed({
-  get: () => element.value?.value ?? '',
-  set: (value: string) => {
-    if (element.value) store.updateElement(element.value.id, { value })
-  },
-})
+function commitValue(value: string) {
+  if (!element.value) return
+  const sanitized =
+    element.value.escape === 'octal' ? value.replace(/[^0-7]/g, '').slice(0, 3) : value
+  store.updateElement(element.value.id, { value: sanitized })
+}
+
+const textGate = createCompositionGate(commitValue)
+const valueGate = createCompositionGate(commitValue)
+
+function onInput(gate: CompositionGate, event: Event) {
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement
+  if (gate.isComposing) return
+  gate.input(target.value)
+  target.value = inputValue.value
+}
+
+function onCompositionEnd(gate: CompositionGate, event: Event) {
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement
+  gate.end(target.value)
+  target.value = inputValue.value
+}
 
 const fg = computed({
   get: () => element.value?.style?.fg,
@@ -96,10 +105,13 @@ function onRemove() {
       <div v-if="element.kind === 'text'" class="group">
         <h3>Text</h3>
         <textarea
-          v-model="textModel"
+          :value="inputValue"
           rows="2"
           spellcheck="false"
           placeholder="Literal text"
+          @input="onInput(textGate, $event)"
+          @compositionstart="textGate.start()"
+          @compositionend="onCompositionEnd(textGate, $event)"
           @blur="store.breakHistoryCoalescing()"
         />
       </div>
@@ -127,7 +139,7 @@ function onRemove() {
           }}
         </h3>
         <input
-          v-model="valueModel"
+          :value="inputValue"
           :placeholder="
             element.escape === 'variable'
               ? 'VERSION_NAME'
@@ -136,6 +148,9 @@ function onRemove() {
                 : '033'
           "
           spellcheck="false"
+          @input="onInput(valueGate, $event)"
+          @compositionstart="valueGate.start()"
+          @compositionend="onCompositionEnd(valueGate, $event)"
           @blur="store.breakHistoryCoalescing()"
         />
       </div>

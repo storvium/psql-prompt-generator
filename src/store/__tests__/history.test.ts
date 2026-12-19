@@ -193,6 +193,67 @@ describe('prompt edit history', () => {
     expect(store.canUndo).toBe(false)
   })
 
+  it('coalesces style.fg and style.bg separately', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const store = freshStore()
+    const target = store.prompts.prompt1[1]
+    expect(target.style).toBeUndefined()
+
+    store.setElementStyle(target.id, { fg: 'red' })
+    vi.advanceTimersByTime(100)
+    store.setElementStyle(target.id, { fg: 'blue' })
+    vi.advanceTimersByTime(100)
+    store.setElementStyle(target.id, { fg: 'blue', bg: 'black' })
+    vi.advanceTimersByTime(100)
+    store.setElementStyle(target.id, { fg: 'green', bg: 'black' })
+
+    store.undo()
+    expect(store.prompts.prompt1[1].style).toEqual({ fg: 'blue', bg: 'black' })
+    store.undo()
+    expect(store.prompts.prompt1[1].style).toEqual({ fg: 'blue' })
+    store.undo()
+    expect(store.prompts.prompt1[1].style).toBeUndefined()
+    expect(store.canUndo).toBe(false)
+  })
+
+  it('records one history step for a completed drag transaction', () => {
+    const store = useConfigStore()
+    const initialIds = store.prompts.prompt1.map((element) => element.id)
+    const reordered = [...store.prompts.prompt1].reverse()
+    const intermediate = [...store.prompts.prompt1]
+    intermediate.splice(1, 0, intermediate.splice(0, 1)[0])
+
+    store.beginHistoryTransaction()
+    store.setElements('prompt1', intermediate)
+    store.setElements('prompt1', reordered)
+    store.commitHistoryTransaction()
+
+    expect(store.prompts.prompt1.map((element) => element.id)).toEqual(
+      reordered.map((element) => element.id),
+    )
+    store.undo()
+    expect(store.prompts.prompt1.map((element) => element.id)).toEqual(initialIds)
+    expect(store.canUndo).toBe(false)
+
+    store.redo()
+    expect(store.prompts.prompt1.map((element) => element.id)).toEqual(
+      reordered.map((element) => element.id),
+    )
+  })
+
+  it('does not record a step for a drag transaction without changes', () => {
+    const store = useConfigStore()
+    store.addElement(createElement('text', 'saved'))
+    store.undo()
+    expect(store.canRedo).toBe(true)
+
+    store.beginHistoryTransaction()
+    store.commitHistoryTransaction()
+    expect(store.canUndo).toBe(false)
+    expect(store.canRedo).toBe(true)
+  })
+
   it('keeps drag reorder and deletion as separate steps inside the coalesce window', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
