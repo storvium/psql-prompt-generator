@@ -11,6 +11,7 @@ import ContextPanel from './components/ContextPanel.vue'
 import { useConfigStore } from './store/config'
 import { decodeConfig, encodeShareUrl } from './domain/codec'
 import { copyText } from './lib/clipboard'
+import { handleHistoryShortcut } from './lib/historyShortcuts'
 
 const store = useConfigStore()
 const importOpen = ref(false)
@@ -59,7 +60,7 @@ onMounted(() => {
   if (window.location.hash.length > 1) {
     const result = decodeConfig(window.location.hash)
     if (result.ok) {
-      store.applyConfig(result.config)
+      store.applyConfig(result.config, { history: 'reset' })
       notify('Loaded shared configuration.', 'success')
     } else {
       notify(result.error, 'error')
@@ -83,9 +84,21 @@ watch(
 )
 
 function onGlobalKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
-  if (importOpen.value) importOpen.value = false
-  if (helpOpen.value) helpOpen.value = false
+  if (event.key === 'Escape') {
+    if (importOpen.value) importOpen.value = false
+    if (helpOpen.value) helpOpen.value = false
+    return
+  }
+  handleHistoryShortcut(
+    event,
+    {
+      canUndo: store.canUndo,
+      canRedo: store.canRedo,
+      undo: () => store.undo(),
+      redo: () => store.redo(),
+    },
+    { modalOpen: importOpen.value || helpOpen.value },
+  )
 }
 
 onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
@@ -96,6 +109,50 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-actions">
+          <button
+            type="button"
+            class="icon-button"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            :disabled="!store.canUndo"
+            @click="store.undo()"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M9 7 5 11l4 4M5 11h9a5 5 0 0 1 5 5v1"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="icon-button"
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+            :disabled="!store.canRedo"
+            @click="store.redo()"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="m15 7 4 4-4 4M19 11h-9a5 5 0 0 0-5 5v1"
+              />
+            </svg>
+          </button>
           <button
             type="button"
             class="icon-button"
@@ -320,9 +377,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
   height: 1.55rem;
 }
 
-.icon-button:hover {
+.icon-button:hover:not(:disabled) {
   background: var(--header-accent-soft);
   color: var(--header-accent-strong);
+}
+
+.icon-button:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .brand {

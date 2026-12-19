@@ -154,12 +154,14 @@ export function isPromptKey(value: unknown): value is PromptKey {
 }
 
 export function cloneElement(element: PromptElement, newId = true): PromptElement {
-  return {
+  const clone: PromptElement = {
     ...element,
     id: newId ? newElementId(element.kind) : element.id,
     value: element.value,
-    style: element.style ? { ...element.style } : undefined,
   }
+  if (element.style) clone.style = { ...element.style }
+  else delete clone.style
+  return clone
 }
 
 export function clonePrompts(prompts: PromptSet): PromptSet {

@@ -150,11 +150,23 @@ function onKeydown(event: KeyboardEvent) {
               <h3>Keyboard shortcuts</h3>
               <ul class="shortcuts">
                 <li>
+                  <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>⌘</kbd> + <kbd>Z</kbd> — undo the last
+                  prompt edit.
+                </li>
+                <li>
+                  <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> / <kbd>⌘</kbd> +
+                  <kbd>Shift</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd> — redo the undone
+                  edit.
+                </li>
+                <li>
                   <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> — move the focused prompt element.
                 </li>
                 <li><kbd>Delete</kbd> — remove the focused prompt element.</li>
                 <li><kbd>Esc</kbd> — close dialogs.</li>
               </ul>
+              <p class="shortcut-note">
+                While focus is in a text field, Undo and Redo are handled by the field itself.
+              </p>
             </section>
           </div>
 
@@ -309,6 +321,12 @@ td code {
   color: var(--muted);
   font-size: 0.77rem;
   line-height: 1.6;
+}
+
+.shortcut-note {
+  margin: 0.45rem 0 0;
+  color: var(--faint);
+  font-size: 0.72rem;
 }
 
 kbd {

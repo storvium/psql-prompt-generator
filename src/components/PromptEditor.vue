@@ -143,6 +143,8 @@ function onDrop(event: DragEvent) {
         chosen-class="chip-chosen"
         role="list"
         aria-label="Prompt elements"
+        @start="store.beginHistoryTransaction()"
+        @end="store.commitHistoryTransaction()"
       >
         <template #item="{ element }">
           <div
